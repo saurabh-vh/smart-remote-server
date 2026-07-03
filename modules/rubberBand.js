@@ -28,6 +28,7 @@ export function initRubberBand() {
     rubberLastSend = now;
     const raw = Math.abs(rubberOffsetY) / RUBBER_MAX;
 
+    const direction = rubberOffsetY < 0 ? 1 : -1;
     const strength = isLocation
       ? parseFloat(Math.min(raw * raw * MAX_STRENGTH, MAX_STRENGTH).toFixed(4))
       : parseFloat((Math.abs(rubberOffsetY) / RUBBER_MAX).toFixed(2));
@@ -36,44 +37,36 @@ export function initRubberBand() {
 
     // console.log(`[Zoom] direction: ${rubberOffsetY < 0 ? "in" : "out"}, strength: ${strength}`,);
 
-    // If site plan is open, ONLY send to site plan
-    if (window.sitePlan === false) {
-      // This is main rubberband zoom 
-      socket.emit("remote_command", {
-        code: remoteState.pairedCode,
-        command: "zoom",
-        payload: {
-          type: "zoom",
-          action: "start",
-          direction: rubberOffsetY < 0 ? 1 : -1,
-          strength,
-        },
-      });
+    switch (remoteState.activeOverlay) {
+      case "sitePlan":
+        socket.emit("remote_command", {
+          code: remoteState.pairedCode,
+          command: "site_plan",
+          payload: { type: "site_plan", action: "start", direction, strength },
+        });
+        break;
 
-      // image gallery drag 
-      socket.emit("remote_command", {
-        code: remoteState.pairedCode,
-        command: "images_drag",
-        payload: {
-          type: "zoom",
-          action: "start",
-          direction: rubberOffsetY < 0 ? 1 : -1,
-          strength,
-        },
-      });
-    }
-    else {
-      // site plan
-      socket.emit("remote_command", {
-        code: remoteState.pairedCode,
-        command: "site_plan",
-        payload: {
-          type: "site_plan",
-          action: "start",
-          direction: rubberOffsetY < 0 ? 1 : -1,
-          strength,
-        },
-      });
+      case "ebrochure":
+        socket.emit("remote_command", {
+          code: remoteState.pairedCode,
+          command: "ebrochure",
+          payload: { type: "ebrochure", action: "start", direction, strength },
+        });
+        break;
+
+      default:
+        socket.emit("remote_command", {
+          code: remoteState.pairedCode,
+          command: "zoom",
+          payload: { type: "zoom", action: "start", direction, strength },
+        });
+
+        socket.emit("remote_command", {
+          code: remoteState.pairedCode,
+          command: "images_drag",
+          payload: { type: "zoom", action: "start", direction, strength },
+        });
+        break;
     }
   }
 
@@ -83,11 +76,39 @@ export function initRubberBand() {
     rubberTouchId = null;
     rubberOffsetY = 0;
     rubberInner.style.transform = "translate(-50%, -50%)";
-    socket.emit("remote_command", {
-      code: remoteState.pairedCode,
-      command: "zoom",
-      payload: { type: "zoom", action: "stop", direction: 0, strength: 0 },
-    });
+
+    switch (remoteState.activeOverlay) {
+      case "sitePlan":
+        socket.emit("remote_command", {
+          code: remoteState.pairedCode,
+          command: "site_plan",
+          payload: { type: "site_plan", action: "stop", direction: 0, strength: 0 },
+        });
+        break;
+
+      case "ebrochure":
+        socket.emit("remote_command", {
+          code: remoteState.pairedCode,
+          command: "ebrochure",
+          payload: { type: "ebrochure", action: "stop", direction: 0, strength: 0 },
+        });
+        break;
+
+      default:
+        // socket emits for both zoom and images_drag stop commands
+        socket.emit("remote_command", {
+          code: remoteState.pairedCode,
+          command: "zoom",
+          payload: { type: "zoom", action: "stop", direction: 0, strength: 0 },
+        });
+
+        socket.emit("remote_command", {
+          code: remoteState.pairedCode,
+          command: "images_drag",
+          payload: { type: "zoom", action: "stop", direction: 0, strength: 0 },
+        });
+        break;
+    }
   }
 
   rubberBand.addEventListener("touchstart", (e) => {
