@@ -1,7 +1,7 @@
 import { render } from "../remote.js";
 import { socket } from "./socket.js";
 import { remoteState, uiState } from "./state.js";
-import { controlRecenterBtn } from "./uiHelpers.js";
+import { closeOverlayAndResetHome, controlRecenterBtn } from "./uiHelpers.js";
 
 export function rightSideNavbar(container) {
   const u = uiState.data.moreOptions;
@@ -91,9 +91,9 @@ function showImageGalleryInContent() {
     container.innerHTML = `
       <div class="image-wrapper">
         ${imageData
-          .map((img, index) => {
-            const src = img.image_url || img;
-            return `
+        .map((img, index) => {
+          const src = img.image_url || img;
+          return `
               <div class="img-box" data-index="${index}">
                 <div class="skeleton"></div>
                 <img 
@@ -106,8 +106,8 @@ function showImageGalleryInContent() {
                 />
               </div>
             `;
-          })
-          .join("")}
+        })
+        .join("")}
           
       </div>
     `;
@@ -153,12 +153,17 @@ function showScreenOverlay() {
     .querySelectorAll(".ellipsis-popup")
     .forEach((p) => p.classList.remove("open"));
 }
-function showScreenOverlaySitePlan() {
-  window.sitePlan = true;
-  const container = document.getElementById("homesView");
-  const previousContent = container.innerHTML;
+
+function showScreenOverlayGeneric({ type, closeCommand = "closeModal", extraButtonsHTML = "", onRendered }) {
+  remoteState.activeOverlay = type;
+
+  const container = document.getElementById("contentArea");
   document.getElementById("rubberBand").style.display = "flex";
   document.getElementById("lookJoystick").style.display = "none";
+  document.querySelectorAll(".image-wrapper").forEach((el) => {
+    el.style.display = "none";
+  });
+  document.getElementById("screenBlurOverlay").classList.remove("active");
 
   container.innerHTML = `
     <div style="
@@ -176,27 +181,24 @@ function showScreenOverlaySitePlan() {
       ">
         Showing On Screen
       </h1>
-
-      <button class="screen-blur-close" id="sitePlanClose">
+      ${extraButtonsHTML}
+      <button class="screen-blur-close" id="overlayCloseBtn">
         Close
       </button>
     </div>
   `;
 
-  document.getElementById("sitePlanClose").onclick = () => {
+  // Type-specific button bindings (ex-ebrochure ke prev/next)
+  onRendered?.();
+
+  document.getElementById("overlayCloseBtn").onclick = () => {
     socket.emit("remote_command", {
       code: remoteState.pairedCode,
-      command: "closeModal",
+      command: closeCommand,
       payload: {},
     });
-    window.sitePlan = false;
-    container.innerHTML = previousContent;
-
-    document.getElementById("rubberBand").style.display = "flex";
-    document.getElementById("lookJoystick").style.display = "none";
-    render();
+    closeOverlayAndResetHome();
   };
-
   document
     .querySelectorAll(".ellipsis-popup")
     .forEach((p) => p.classList.remove("open"));
@@ -228,7 +230,7 @@ export const ACTION_CONFIG = {
   sitePlan: {
     command: "sitePlan",
     payload: () => ({}),
-    onTrigger: () => showScreenOverlaySitePlan(),
+    onTrigger: () => showScreenOverlayGeneric({ type: "sitePlan" }),
   },
   imageGallery: {
     command: "imageGallery",
@@ -248,7 +250,36 @@ export const ACTION_CONFIG = {
   ebrochure: {
     command: "ebrochure",
     payload: () => ({}),
-    onTrigger: () => showScreenOverlay(),
+    onTrigger: () =>
+      showScreenOverlayGeneric({
+        type: "ebrochure",
+        extraButtonsHTML: `
+          <div style="display:flex; align-items:center; gap:5vw; padding:3vh 0vh;">
+            <svg id="ebrochurePrev" width="28" height="28" viewBox="0 0 24 24" style="cursor:pointer;">
+              <path d="M15 18L9 12L15 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="transparent"/>
+            </svg>
+            <svg id="ebrochureNext" width="28" height="28" viewBox="0 0 24 24" style="cursor:pointer;">
+              <path d="M9 6L15 12L9 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="transparent"/>
+            </svg>
+          </div>
+        `,
+        onRendered: () => {
+          document.getElementById("ebrochurePrev").onclick = () => {
+            socket.emit("remote_command", {
+              code: remoteState.pairedCode,
+              command: "ebrochurePrev",
+              payload: {},
+            });
+          };
+          document.getElementById("ebrochureNext").onclick = () => {
+            socket.emit("remote_command", {
+              code: remoteState.pairedCode,
+              command: "ebrochureNext",
+              payload: {},
+            });
+          };
+        },
+      }),
   },
   siteVisit: {
     command: "siteVisit",

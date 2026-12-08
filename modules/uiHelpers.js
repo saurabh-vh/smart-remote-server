@@ -1,3 +1,6 @@
+import { render } from "../remote.js";
+import { remoteState, uiState } from "./state.js";
+
 export function controlRecenterBtn({ visible = true, isClose = false } = {}) {
   const parent = document.querySelector(".recenter-view-parent");
   const btn = document.getElementById("recenterBtn");
@@ -40,4 +43,14 @@ export function showLoader(container, message = "Loading...") {
       <div style="font-size:13px;color:var(--text-muted);font-weight:500;letter-spacing:0.5px;">${message}</div>
     </div>
   `;
+}
+export function closeOverlayAndResetHome() {
+  remoteState.activeOverlay = null;
+
+  document.getElementById("rubberBand").style.display = "flex";
+  document.getElementById("lookJoystick").style.display = "none";
+
+  // Stack reset —  remote fresh homesView (root level)
+  uiState.stack = [];
+  render();
 }

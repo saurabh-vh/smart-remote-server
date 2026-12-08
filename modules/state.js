@@ -1,5 +1,6 @@
 export const remoteState = {
   pairedCode: null,
+  activeOverlay: null,
 };
 
 export const uiState = {
