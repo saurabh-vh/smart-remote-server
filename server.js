@@ -16,13 +16,19 @@ app.get("/env", (req, res) => {
 const io = socketIo(server, {
   cors: { origin: "*" },
   transports: ["websocket", "polling"],
+  // socket.io 4 server: keep accepting socket.io-client v2 (EIO3) apps until every client is on v4
+  allowEIO3: true,
+  // v2 accepted messages up to 100 MB; v4 defaults to 1 MB. Keep the old limit so large display state still goes through
+  maxHttpBufferSize: 1e8,
 });
 
 const projectDisplays = new Map();
 const remoteConnections = new Map();
 
+// Keep this Render service awake by pinging its own URL (Render sets RENDER_EXTERNAL_URL)
+const SELF_URL = process.env.RENDER_EXTERNAL_URL || "https://smart-remote-server.onrender.com";
 setInterval(() => {
-  fetch("https://smart-remote-server.onrender.com")
+  fetch(SELF_URL)
     .then(() => console.log("pinged server to prevent sleep"))
     .catch(() => console.log("failed to ping server"));
 }, 50000);
@@ -132,7 +138,8 @@ io.on("connection", (socket) => {
       return;
     }
 
-    if (targetDisplay.remoteSocketId) {
+    // The same remote pairing again (tab shown again, URL auto-pair) is fine; only a different remote is refused
+    if (targetDisplay.remoteSocketId && targetDisplay.remoteSocketId !== socket.id) {
       socket.emit("pair_error", {
         message: "Display already occupied by another remote",
       });
