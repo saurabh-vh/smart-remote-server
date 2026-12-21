@@ -25,6 +25,11 @@ const io = socketIo(server, {
 const projectDisplays = new Map();
 const remoteConnections = new Map();
 
+// A display whose connection drops (a missed ping while the page is busy loading a heavy scene, a
+// network blip) reconnects on its own within seconds and registers again with the same code.
+// Its entry, and the phone paired to it, are kept this long so the pair survives that.
+const DISPLAY_GRACE_MS = 30000;
+
 // Keep this Render service awake by pinging its own URL (Render sets RENDER_EXTERNAL_URL)
 const SELF_URL = process.env.RENDER_EXTERNAL_URL || "https://smart-remote-server.onrender.com";
 setInterval(() => {
@@ -35,7 +40,9 @@ setInterval(() => {
 
 // Helper — build displays array for a project
 function getProjectDisplays(projectMap) {
-  return Array.from(projectMap.values()).map((d) => ({
+  return Array.from(projectMap.values())
+    .filter((d) => d.socketId) // not displays waiting to reconnect
+    .map((d) => ({
     code: d.code,
     displayName: d.displayName,
     isOccupied: !!d.remoteSocketId,
@@ -71,6 +78,23 @@ io.on("connection", (socket) => {
       }
 
       const projectMap = projectDisplays.get(projectName);
+
+      // the same display back after a dropped connection: take its entry (and its phone) back
+      const away = projectMap.get(code);
+      if (away && !away.socketId) {
+        clearTimeout(away.goneTimer);
+        away.goneTimer = null;
+        away.socketId = socket.id;
+        away.displayName = displayName;
+        away.moreOptions = moreOptions || {};
+        socket.join(`pair:${code}`);
+        socket.join(`project:${projectName}`);
+        console.log(`display reconnected: ${displayName} (${code}) for project: ${projectName}`);
+        emitDisplayList(projectName, projectMap);
+        socket.emit("registered_display", { code, projectName });
+        if (away.remoteSocketId) socket.emit("paired", { code, restored: true });
+        return;
+      }
 
       if (projectMap.has(code)) {
         socket.emit("register_error", {
@@ -133,7 +157,7 @@ io.on("connection", (socket) => {
       }
     }
 
-    if (!targetDisplay) {
+    if (!targetDisplay || !targetDisplay.socketId) {
       socket.emit("pair_error", { message: "Invalid display code" });
       return;
     }
@@ -205,10 +229,13 @@ io.on("connection", (socket) => {
     const projectMap = projectDisplays.get(projectName);
     if (projectMap && projectMap.has(code)) {
       const display = projectMap.get(code);
-      display.state = state;
+      // Parts of the page send only their own piece (the unit view: {apartmentScreen}); merged,
+      // so a piece does not wipe the rest on the remote (it reads a missing room list as none:
+      // "Entering the unit..." for good, once the unit view's piece came after the rooms).
+      display.state = { ...(display.state || {}), ...(state || {}) };
       if (display.remoteSocketId) {
         io.to(display.remoteSocketId).emit("display_state", {
-          state,
+          state: display.state,
           currentDisplay: display.displayName,
           currentDisplayCode: code,
           projectName,
@@ -303,14 +330,22 @@ io.on("connection", (socket) => {
     for (const [projectName, projectMap] of projectDisplays.entries()) {
       for (const [code, display] of projectMap.entries()) {
         if (display.socketId === socket.id) {
-          projectMap.delete(code);
-          if (projectMap.size === 0) {
-            projectDisplays.delete(projectName);
-          } else {
-            emitDisplayList(projectName, projectMap);
-          }
+          // kept for DISPLAY_GRACE_MS: it may come back (see register_display)
+          display.socketId = null;
+          display.goneTimer = setTimeout(() => {
+            if (projectMap.get(code) !== display || display.socketId) return;
+            projectMap.delete(code);
+            if (display.remoteSocketId) remoteConnections.delete(display.remoteSocketId);
+            if (projectMap.size === 0) {
+              projectDisplays.delete(projectName);
+            } else {
+              emitDisplayList(projectName, projectMap);
+            }
+            console.log(`display gone: ${code} from project: ${projectName}`);
+          }, DISPLAY_GRACE_MS);
+          emitDisplayList(projectName, projectMap);
           console.log(
-            `display disconnected: ${code} from project: ${projectName}`,
+            `display disconnected: ${code} from project: ${projectName} (kept ${DISPLAY_GRACE_MS / 1000}s)`,
           );
           break;
         }
